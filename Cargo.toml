@@ -1,0 +1,7 @@
+[package]
+name = "fokust"
+version = "0.1.0"
+edition = "2024"
+description = "Terminal focus timer and Pomodoro dashboard"
+
+[dependencies]
