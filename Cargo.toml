@@ -5,3 +5,5 @@ edition = "2024"
 description = "Terminal focus timer and Pomodoro dashboard"
 
 [dependencies]
+crossterm = "0.29"
+ratatui = "0.30"

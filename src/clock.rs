@@ -79,7 +79,10 @@ mod tests {
         assert_eq!(format_countdown(Duration::from_millis(1)), "00:01");
         assert_eq!(format_countdown(Duration::from_millis(1500)), "00:02");
         assert_eq!(format_countdown(Duration::from_secs(25 * 60)), "25:00");
-        assert_eq!(format_countdown(Duration::from_secs(105 * 60 + 5)), "105:05");
+        assert_eq!(
+            format_countdown(Duration::from_secs(105 * 60 + 5)),
+            "105:05"
+        );
     }
 
     #[test]

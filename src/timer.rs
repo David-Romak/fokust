@@ -152,7 +152,9 @@ impl PomodoroTimer {
         let cycle = self.config.rounds_before_long_break;
         self.phase = match self.phase {
             Phase::Work => {
-                if self.completed_work_rounds > 0 && self.completed_work_rounds % cycle == 0 {
+                if self.completed_work_rounds > 0
+                    && self.completed_work_rounds.is_multiple_of(cycle)
+                {
                     Phase::LongBreak
                 } else {
                     Phase::ShortBreak
@@ -228,12 +230,18 @@ mod tests {
 
         timer.toggle(t0);
         assert_eq!(timer.status(), TimerStatus::Running);
-        assert_eq!(timer.remaining(t0 + Duration::from_secs(4)), Duration::from_secs(6));
+        assert_eq!(
+            timer.remaining(t0 + Duration::from_secs(4)),
+            Duration::from_secs(6)
+        );
 
         timer.toggle(t0 + Duration::from_secs(4));
         assert_eq!(timer.status(), TimerStatus::Paused);
         // Time passing while paused must not reduce remaining time.
-        assert_eq!(timer.remaining(t0 + Duration::from_secs(100)), Duration::from_secs(6));
+        assert_eq!(
+            timer.remaining(t0 + Duration::from_secs(100)),
+            Duration::from_secs(6)
+        );
 
         timer.toggle(t0 + Duration::from_secs(100));
         assert_eq!(timer.tick(t0 + Duration::from_secs(105)), None);
@@ -301,7 +309,10 @@ mod tests {
 
         timer.reset();
         assert_eq!(timer.status(), TimerStatus::Idle);
-        assert_eq!(timer.remaining(t0 + Duration::from_secs(5)), Duration::from_secs(10));
+        assert_eq!(
+            timer.remaining(t0 + Duration::from_secs(5)),
+            Duration::from_secs(10)
+        );
         assert_eq!(timer.progress(t0 + Duration::from_secs(5)), 0.0);
     }
 }
