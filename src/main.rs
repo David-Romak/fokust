@@ -1,5 +1,6 @@
 mod app;
 mod clock;
+mod tasks;
 mod timer;
 mod ui;
 
