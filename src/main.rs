@@ -1,7 +1,7 @@
 mod clock;
 mod timer;
 
-use std::io;
+use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -22,12 +22,15 @@ fn main() -> io::Result<()> {
 
 fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
     let mut timer = PomodoroTimer::new(TimerConfig::default());
+    let mut bell_enabled = true;
 
     loop {
         let now = Instant::now();
-        let _ = timer.tick(now);
+        if timer.tick(now).is_some() && bell_enabled {
+            ring_bell();
+        }
 
-        terminal.draw(|frame| draw(frame, &timer, now))?;
+        terminal.draw(|frame| draw(frame, &timer, bell_enabled, now))?;
 
         if !event::poll(Duration::from_millis(100))? {
             continue;
@@ -46,6 +49,11 @@ fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
             (KeyCode::Char(' '), _) | (KeyCode::Enter, _) => timer.toggle(Instant::now()),
             (KeyCode::Char('r'), _) => timer.reset(),
             (KeyCode::Char('s'), _) => timer.skip(),
+            (KeyCode::Char('+') | KeyCode::Char('='), _) => {
+                timer.adjust_duration(60, Instant::now())
+            }
+            (KeyCode::Char('-'), _) => timer.adjust_duration(-60, Instant::now()),
+            (KeyCode::Char('b'), _) => bell_enabled = !bell_enabled,
             _ => {}
         }
     }
@@ -53,8 +61,14 @@ fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
     Ok(())
 }
 
-fn draw(frame: &mut Frame, timer: &PomodoroTimer, now: Instant) {
-    let area = centered_rect(68, 17, frame.area());
+fn ring_bell() {
+    let mut out = io::stdout();
+    let _ = out.write_all(b"\x07");
+    let _ = out.flush();
+}
+
+fn draw(frame: &mut Frame, timer: &PomodoroTimer, bell_enabled: bool, now: Instant) {
+    let area = centered_rect(72, 17, frame.area());
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -74,6 +88,11 @@ fn draw(frame: &mut Frame, timer: &PomodoroTimer, now: Instant) {
         TimerStatus::Finished => ("DONE", Color::Green),
     };
 
+    let bell_label = if bell_enabled {
+        "bell: on"
+    } else {
+        "bell: off"
+    };
     let header = Paragraph::new(Line::from(vec![
         Span::styled(
             "fokust",
@@ -96,6 +115,8 @@ fn draw(frame: &mut Frame, timer: &PomodoroTimer, now: Instant) {
             format!("completed: {}", timer.completed_work_rounds()),
             Style::default().fg(Color::DarkGray),
         ),
+        Span::raw("   "),
+        Span::styled(bell_label, Style::default().fg(Color::DarkGray)),
     ]))
     .block(
         Block::default()
@@ -126,8 +147,14 @@ fn draw(frame: &mut Frame, timer: &PomodoroTimer, now: Instant) {
     let dots = clock::format_round_dots(timer.current_cycle_completed(), timer.rounds_per_cycle());
     let subline = if timer.status() == TimerStatus::Finished {
         Line::from(Span::styled(
-            "Phase complete — press Space for next phase",
-            Style::default().fg(Color::Green),
+            format!(
+                "{} complete — press Space for {}",
+                timer.phase().label(),
+                timer.next_phase().label()
+            ),
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
         ))
     } else {
         Line::from(vec![
@@ -169,11 +196,15 @@ fn draw(frame: &mut Frame, timer: &PomodoroTimer, now: Instant) {
 
     let footer = Paragraph::new(Line::from(vec![
         Span::styled("Space", Style::default().fg(accent)),
-        Span::raw(" start/pause   "),
+        Span::raw(" start/pause  "),
+        Span::styled("+/-", Style::default().fg(accent)),
+        Span::raw(" ±1m  "),
         Span::styled("r", Style::default().fg(accent)),
-        Span::raw(" reset   "),
+        Span::raw(" reset  "),
         Span::styled("s", Style::default().fg(accent)),
-        Span::raw(" skip   "),
+        Span::raw(" skip  "),
+        Span::styled("b", Style::default().fg(accent)),
+        Span::raw(" bell  "),
         Span::styled("q", Style::default().fg(accent)),
         Span::raw(" quit"),
     ]))

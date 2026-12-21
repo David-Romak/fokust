@@ -54,6 +54,9 @@ impl TimerConfig {
     }
 }
 
+const MIN_PHASE_SECS: u64 = 60;
+const MAX_PHASE_SECS: u64 = 180 * 60;
+
 #[derive(Debug, Clone)]
 pub struct PomodoroTimer {
     config: TimerConfig,
@@ -139,6 +142,18 @@ impl PomodoroTimer {
         self.status = TimerStatus::Idle;
     }
 
+    /// Adjusts the active phase duration in place without resetting elapsed progress.
+    pub fn adjust_duration(&mut self, delta_secs: i64, now: Instant) {
+        if self.status == TimerStatus::Finished {
+            return;
+        }
+        let elapsed_secs = self.elapsed(now).as_secs();
+        let min_secs = MIN_PHASE_SECS.max(elapsed_secs + 1);
+        let current = self.phase_duration.as_secs() as i64;
+        let updated = (current + delta_secs).clamp(min_secs as i64, MAX_PHASE_SECS as i64) as u64;
+        self.phase_duration = Duration::from_secs(updated);
+    }
+
     /// Moves to the next phase without counting an unfinished work phase as completed.
     pub fn skip(&mut self) {
         self.phase = match self.phase {
@@ -148,9 +163,9 @@ impl PomodoroTimer {
         self.reset();
     }
 
-    pub fn advance_phase(&mut self) {
+    pub fn next_phase(&self) -> Phase {
         let cycle = self.config.rounds_before_long_break;
-        self.phase = match self.phase {
+        match self.phase {
             Phase::Work => {
                 if self.completed_work_rounds > 0
                     && self.completed_work_rounds.is_multiple_of(cycle)
@@ -161,7 +176,11 @@ impl PomodoroTimer {
                 }
             }
             Phase::ShortBreak | Phase::LongBreak => Phase::Work,
-        };
+        }
+    }
+
+    pub fn advance_phase(&mut self) {
+        self.phase = self.next_phase();
         self.reset();
     }
 
@@ -314,5 +333,26 @@ mod tests {
             Duration::from_secs(10)
         );
         assert_eq!(timer.progress(t0 + Duration::from_secs(5)), 0.0);
+    }
+
+    #[test]
+    fn nudges_duration_within_bounds_without_ending_active_run() {
+        let mut timer = PomodoroTimer::new(TimerConfig::default());
+        let t0 = Instant::now();
+
+        timer.adjust_duration(60, t0);
+        assert_eq!(timer.remaining(t0), Duration::from_secs(26 * 60));
+
+        // Lower bound clamps at 1 minute while idle.
+        timer.adjust_duration(-60 * 60, t0);
+        assert_eq!(timer.remaining(t0), Duration::from_secs(60));
+
+        // While running past 90s, nudging down must keep at least 1s remaining.
+        timer.reset();
+        timer.toggle(t0);
+        let later = t0 + Duration::from_secs(90);
+        timer.adjust_duration(-60 * 60, later);
+        assert_eq!(timer.remaining(later), Duration::from_secs(1));
+        assert_eq!(timer.status(), TimerStatus::Running);
     }
 }
