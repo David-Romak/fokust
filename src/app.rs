@@ -5,6 +5,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crate::tasks::TaskList;
 use crate::timer::{PomodoroTimer, TimerConfig};
 
+const MAX_TASK_TITLE_CHARS: usize = 80;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputMode {
     Normal,
@@ -67,10 +69,20 @@ impl App {
                 self.task_draft.clear();
                 self.input_mode = InputMode::Normal;
             }
+            (KeyCode::Char('u'), KeyModifiers::CONTROL) => {
+                self.task_draft.clear();
+            }
+            (KeyCode::Char('w'), KeyModifiers::CONTROL)
+            | (KeyCode::Backspace, KeyModifiers::ALT) => {
+                delete_last_word(&mut self.task_draft);
+            }
             (KeyCode::Backspace, _) => {
                 self.task_draft.pop();
             }
-            (KeyCode::Char(ch), m) if !m.contains(KeyModifiers::CONTROL) => {
+            (KeyCode::Char(ch), m)
+                if !m.contains(KeyModifiers::CONTROL)
+                    && self.task_draft.chars().count() < MAX_TASK_TITLE_CHARS =>
+            {
                 self.task_draft.push(ch);
             }
             _ => {}
@@ -98,6 +110,18 @@ impl App {
             (KeyCode::Char('c'), _) => self.tasks.clear_done(),
             _ => {}
         }
+    }
+}
+
+fn delete_last_word(buf: &mut String) {
+    while buf.ends_with(char::is_whitespace) {
+        buf.pop();
+    }
+    while let Some(ch) = buf.chars().next_back() {
+        if ch.is_whitespace() {
+            break;
+        }
+        buf.pop();
     }
 }
 
@@ -142,5 +166,31 @@ mod tests {
         assert_eq!(app.input_mode, InputMode::Normal);
         assert_eq!(app.tasks.items().len(), 1);
         assert_eq!(app.tasks.active_task().unwrap().title, "ship v1");
+    }
+
+    #[test]
+    fn task_input_handles_cancel_editing_and_length_cap() {
+        let mut app = App::new(TimerConfig::default());
+        let t0 = Instant::now();
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE), t0);
+        for ch in "refactor ui layout ".chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE), t0);
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL), t0);
+        assert_eq!(app.task_draft, "refactor ui ");
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL), t0);
+        assert!(app.task_draft.is_empty());
+
+        for _ in 0..(MAX_TASK_TITLE_CHARS + 15) {
+            app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE), t0);
+        }
+        assert_eq!(app.task_draft.chars().count(), MAX_TASK_TITLE_CHARS);
+
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), t0);
+        assert_eq!(app.input_mode, InputMode::Normal);
+        assert!(app.task_draft.is_empty());
+        assert!(app.tasks.items().is_empty());
     }
 }
