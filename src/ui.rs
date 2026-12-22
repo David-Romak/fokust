@@ -1,20 +1,29 @@
 use std::time::Instant;
 
+use chrono::Local;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Gauge, List, ListItem, ListState, Padding, Paragraph};
+use ratatui::widgets::{
+    Bar, BarChart, BarGroup, Block, Borders, Gauge, List, ListItem, ListState, Padding, Paragraph,
+};
 
-use crate::app::{App, InputMode};
+use crate::app::{App, InputMode, TabView};
 use crate::clock;
 use crate::timer::{Phase, TimerStatus};
 
 const NARROW_STACK_WIDTH: u16 = 88;
 
 pub fn draw(frame: &mut Frame, app: &App, now: Instant) {
-    let stacked = frame.area().width < NARROW_STACK_WIDTH;
-    let max_height = if stacked { 28 } else { 20 };
+    let stacked = app.active_tab == TabView::Timer && frame.area().width < NARROW_STACK_WIDTH;
+    let max_height = if app.active_tab == TabView::Stats {
+        24
+    } else if stacked {
+        28
+    } else {
+        20
+    };
     let area = centered_rect(100, max_height, frame.area());
 
     let outer = Layout::default()
@@ -29,9 +38,15 @@ pub fn draw(frame: &mut Frame, app: &App, now: Instant) {
     let accent = phase_color(app.timer.phase());
     draw_header(frame, app, accent, outer[0]);
 
-    let (timer_area, tasks_area) = split_main_panes(outer[1]);
-    draw_timer_pane(frame, app, accent, now, timer_area);
-    draw_tasks_pane(frame, app, accent, tasks_area);
+    match app.active_tab {
+        TabView::Timer => {
+            let (timer_area, tasks_area) = split_main_panes(outer[1]);
+            draw_timer_pane(frame, app, accent, now, timer_area);
+            draw_tasks_pane(frame, app, accent, tasks_area);
+        }
+        TabView::Stats => draw_stats_view(frame, app, accent, outer[1]),
+    }
+
     draw_footer(frame, app, accent, outer[2]);
 }
 
@@ -60,7 +75,7 @@ fn draw_header(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
         TimerStatus::Finished => ("DONE", Color::Green),
     };
 
-    let today = chrono::Local::now().date_naive();
+    let today = Local::now().date_naive();
     let today_mins = app.stats.today_minutes(today);
     let today_count = app.stats.today_sessions(today);
     let streak = app.stats.current_streak(today);
@@ -70,17 +85,38 @@ fn draw_header(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
         "bell: off"
     };
 
+    let timer_tab_style = if app.active_tab == TabView::Timer {
+        Style::default()
+            .fg(Color::Black)
+            .bg(accent)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Color::DarkGray)
+    };
+    let stats_tab_style = if app.active_tab == TabView::Stats {
+        Style::default()
+            .fg(Color::Black)
+            .bg(accent)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Color::DarkGray)
+    };
+
     let header = Paragraph::new(Line::from(vec![
         Span::styled(
             "fokust",
             Style::default().fg(accent).add_modifier(Modifier::BOLD),
         ),
         Span::raw("  "),
+        Span::styled(" 1 Timer ", timer_tab_style),
+        Span::raw(" "),
+        Span::styled(" 2 Stats ", stats_tab_style),
+        Span::raw("   "),
         Span::styled(
             format!("[{}]", timer.phase().label()),
             Style::default().fg(accent),
         ),
-        Span::raw("   "),
+        Span::raw(" "),
         Span::styled(
             status_label,
             Style::default()
@@ -309,9 +345,142 @@ fn draw_tasks_pane(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
     }
 }
 
+fn draw_stats_view(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
+    let today = Local::now().date_naive();
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(4),
+            Constraint::Min(8),
+            Constraint::Length(7),
+        ])
+        .split(area);
+
+    let top_cols = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+        .split(rows[0]);
+
+    let today_sessions = app.stats.today_sessions(today);
+    let today_mins = app.stats.today_minutes(today);
+    let streak = app.stats.current_streak(today);
+    let total_sessions = app.stats.total_sessions();
+    let total_mins = app.stats.total_minutes();
+
+    let summary = Paragraph::new(vec![
+        Line::from(vec![
+            Span::styled("Today: ", Style::default().fg(Color::DarkGray)),
+            Span::styled(
+                format!("{today_mins}m ({today_sessions} runs)"),
+                Style::default().fg(accent).add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("   "),
+            Span::styled("Streak: ", Style::default().fg(Color::DarkGray)),
+            Span::styled(
+                format!("{streak}d"),
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled("All-time: ", Style::default().fg(Color::DarkGray)),
+            Span::styled(
+                format!("{total_mins}m across {total_sessions} sessions"),
+                Style::default().fg(Color::White),
+            ),
+        ]),
+    ])
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::DarkGray))
+            .padding(Padding::horizontal(1))
+            .title(" Overview "),
+    );
+    frame.render_widget(summary, top_cols[0]);
+
+    let goal = app.daily_goal_sessions.max(1);
+    let goal_ratio = (today_sessions as f64 / f64::from(goal)).clamp(0.0, 1.0);
+    let goal_gauge = Gauge::default()
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::DarkGray))
+                .title(format!(" Daily Goal ({today_sessions}/{goal}) ")),
+        )
+        .gauge_style(Style::default().fg(Color::Green))
+        .ratio(goal_ratio)
+        .label(format!("{:.0}%", goal_ratio * 100.0));
+    frame.render_widget(goal_gauge, top_cols[1]);
+
+    let buckets = app.stats.last_seven_days(today);
+    let bars: Vec<Bar> = buckets
+        .iter()
+        .map(|(label, mins)| {
+            Bar::default()
+                .label(Line::from(label.as_str()))
+                .value(*mins)
+                .text_value(format!("{mins}m"))
+                .style(Style::default().fg(accent))
+                .value_style(
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
+                )
+        })
+        .collect();
+
+    let chart = BarChart::default()
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::DarkGray))
+                .padding(Padding::horizontal(1))
+                .title(" Last 7 Days (focus minutes) "),
+        )
+        .data(BarGroup::default().bars(&bars))
+        .bar_width(7)
+        .bar_gap(2);
+    frame.render_widget(chart, rows[1]);
+
+    let recent = app.stats.recent(5);
+    let recent_block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::DarkGray))
+        .padding(Padding::horizontal(1))
+        .title(" Recent Sessions ");
+
+    let recent_lines: Vec<Line> = if recent.is_empty() {
+        vec![Line::from(Span::styled(
+            "No completed focus sessions yet. Finish a focus round to log your first entry.",
+            Style::default().fg(Color::DarkGray),
+        ))]
+    } else {
+        recent
+            .into_iter()
+            .map(|s| {
+                let task = s.task_title.as_deref().unwrap_or("—");
+                Line::from(vec![
+                    Span::styled(
+                        format!("{}  ", s.date.format("%Y-%m-%d")),
+                        Style::default().fg(Color::DarkGray),
+                    ),
+                    Span::styled(
+                        format!("{:>3}m  ", s.duration_mins),
+                        Style::default().fg(accent).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(task, Style::default().fg(Color::White)),
+                ])
+            })
+            .collect()
+    };
+    frame.render_widget(Paragraph::new(recent_lines).block(recent_block), rows[2]);
+}
+
 fn draw_footer(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
-    let line = match app.input_mode {
-        InputMode::AddingTask => Line::from(vec![
+    let line = match (app.active_tab, app.input_mode) {
+        (_, InputMode::AddingTask) => Line::from(vec![
             Span::styled("Enter", Style::default().fg(accent)),
             Span::raw(" save  "),
             Span::styled("Ctrl+W", Style::default().fg(accent)),
@@ -321,9 +490,19 @@ fn draw_footer(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
             Span::styled("Esc", Style::default().fg(accent)),
             Span::raw(" cancel"),
         ]),
-        InputMode::Normal => Line::from(vec![
+        (TabView::Stats, _) => Line::from(vec![
+            Span::styled("Tab / Esc", Style::default().fg(accent)),
+            Span::raw(" timer  "),
             Span::styled("Space", Style::default().fg(accent)),
             Span::raw(" start/pause  "),
+            Span::styled("q", Style::default().fg(accent)),
+            Span::raw(" quit"),
+        ]),
+        (TabView::Timer, InputMode::Normal) => Line::from(vec![
+            Span::styled("Space", Style::default().fg(accent)),
+            Span::raw(" start/pause  "),
+            Span::styled("Tab", Style::default().fg(accent)),
+            Span::raw(" stats  "),
             Span::styled("+/-", Style::default().fg(accent)),
             Span::raw(" ±1m  "),
             Span::styled("r", Style::default().fg(accent)),
@@ -334,10 +513,6 @@ fn draw_footer(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
             Span::raw(" task  "),
             Span::styled("Enter", Style::default().fg(accent)),
             Span::raw(" focus  "),
-            Span::styled("x", Style::default().fg(accent)),
-            Span::raw(" done  "),
-            Span::styled("d", Style::default().fg(accent)),
-            Span::raw(" del  "),
             Span::styled("q", Style::default().fg(accent)),
             Span::raw(" quit"),
         ]),

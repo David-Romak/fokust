@@ -91,6 +91,35 @@ impl SessionLog {
             .sum()
     }
 
+    pub fn total_sessions(&self) -> usize {
+        self.sessions.len()
+    }
+
+    pub fn total_minutes(&self) -> u32 {
+        self.sessions.iter().map(|s| s.duration_mins).sum()
+    }
+
+    /// Returns `(weekday_label, total_minutes)` buckets from 6 days ago through `today`.
+    pub fn last_seven_days(&self, today: NaiveDate) -> Vec<(String, u64)> {
+        (0..7)
+            .rev()
+            .map(|days_ago| {
+                let day = today - Duration::days(days_ago);
+                let mins: u64 = self
+                    .sessions
+                    .iter()
+                    .filter(|s| s.date == day)
+                    .map(|s| u64::from(s.duration_mins))
+                    .sum();
+                (day.format("%a").to_string(), mins)
+            })
+            .collect()
+    }
+
+    pub fn recent(&self, limit: usize) -> Vec<&FocusSession> {
+        self.sessions.iter().rev().take(limit).collect()
+    }
+
     /// Counts consecutive active days ending today, or ending yesterday when today
     /// has not had a completed session yet.
     pub fn current_streak(&self, today: NaiveDate) -> u32 {
@@ -150,6 +179,27 @@ mod tests {
         // Two-day gap resets streak to zero.
         let later = NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
         assert_eq!(log.current_streak(later), 0);
+    }
+
+    #[test]
+    fn aggregates_last_seven_days_oldest_to_newest() {
+        let mut log = SessionLog::new();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 22).unwrap();
+
+        log.record(session_on(2026, 12, 16, 20));
+        log.record(session_on(2026, 12, 21, 25));
+        log.record(session_on(2026, 12, 21, 25));
+        log.record(session_on(2026, 12, 22, 30));
+
+        let buckets = log.last_seven_days(today);
+        assert_eq!(buckets.len(), 7);
+        assert_eq!(buckets[0].1, 20); // Dec 16
+        assert_eq!(buckets[5].1, 50); // Dec 21
+        assert_eq!(buckets[6], ("Tue".to_string(), 30)); // Dec 22
+        assert_eq!(log.total_sessions(), 4);
+        assert_eq!(log.total_minutes(), 100);
+        assert_eq!(log.recent(2).len(), 2);
+        assert_eq!(log.recent(1)[0].duration_mins, 30);
     }
 
     #[test]

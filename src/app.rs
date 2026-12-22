@@ -7,6 +7,7 @@ use crate::tasks::TaskList;
 use crate::timer::{Phase, PomodoroTimer, TimerConfig};
 
 const MAX_TASK_TITLE_CHARS: usize = 80;
+const DEFAULT_DAILY_GOAL: u32 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputMode {
@@ -14,10 +15,18 @@ pub enum InputMode {
     AddingTask,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabView {
+    Timer,
+    Stats,
+}
+
 pub struct App {
     pub timer: PomodoroTimer,
     pub tasks: TaskList,
     pub stats: SessionLog,
+    pub active_tab: TabView,
+    pub daily_goal_sessions: u32,
     pub input_mode: InputMode,
     pub task_draft: String,
     pub bell_enabled: bool,
@@ -45,12 +54,21 @@ impl App {
             timer: PomodoroTimer::new(config),
             tasks,
             stats,
+            active_tab: TabView::Timer,
+            daily_goal_sessions: DEFAULT_DAILY_GOAL,
             input_mode: InputMode::Normal,
             task_draft: String::new(),
             bell_enabled: true,
             should_quit: false,
             persist_storage,
         }
+    }
+
+    pub fn toggle_tab(&mut self) {
+        self.active_tab = match self.active_tab {
+            TabView::Timer => TabView::Stats,
+            TabView::Stats => TabView::Timer,
+        };
     }
 
     fn save_tasks(&self) {
@@ -138,32 +156,46 @@ impl App {
 
     fn handle_normal_key(&mut self, key: KeyEvent, now: Instant) {
         match (key.code, key.modifiers) {
-            (KeyCode::Char('q'), _) | (KeyCode::Esc, _) => self.should_quit = true,
+            (KeyCode::Char('q'), _) => self.should_quit = true,
+            (KeyCode::Esc, _) => {
+                if self.active_tab == TabView::Stats {
+                    self.active_tab = TabView::Timer;
+                } else {
+                    self.should_quit = true;
+                }
+            }
+            (KeyCode::Tab, _) => self.toggle_tab(),
+            (KeyCode::Char('1'), _) => self.active_tab = TabView::Timer,
+            (KeyCode::Char('2'), _) => self.active_tab = TabView::Stats,
             (KeyCode::Char(' '), _) => self.timer.toggle(now),
             (KeyCode::Char('r'), _) => self.timer.reset(),
             (KeyCode::Char('s'), _) => self.timer.skip(),
             (KeyCode::Char('+') | KeyCode::Char('='), _) => self.timer.adjust_duration(60, now),
             (KeyCode::Char('-'), _) => self.timer.adjust_duration(-60, now),
             (KeyCode::Char('b'), _) => self.bell_enabled = !self.bell_enabled,
-            (KeyCode::Char('n'), _) => {
+            (KeyCode::Char('n'), _) if self.active_tab == TabView::Timer => {
                 self.task_draft.clear();
                 self.input_mode = InputMode::AddingTask;
             }
-            (KeyCode::Char('j') | KeyCode::Down, _) => self.tasks.select_next(),
-            (KeyCode::Char('k') | KeyCode::Up, _) => self.tasks.select_prev(),
-            (KeyCode::Enter, _) => {
+            (KeyCode::Char('j') | KeyCode::Down, _) if self.active_tab == TabView::Timer => {
+                self.tasks.select_next();
+            }
+            (KeyCode::Char('k') | KeyCode::Up, _) if self.active_tab == TabView::Timer => {
+                self.tasks.select_prev();
+            }
+            (KeyCode::Enter, _) if self.active_tab == TabView::Timer => {
                 self.tasks.activate_selected();
                 self.save_tasks();
             }
-            (KeyCode::Char('x'), _) => {
+            (KeyCode::Char('x'), _) if self.active_tab == TabView::Timer => {
                 self.tasks.toggle_selected();
                 self.save_tasks();
             }
-            (KeyCode::Char('d'), _) => {
+            (KeyCode::Char('d'), _) if self.active_tab == TabView::Timer => {
                 self.tasks.delete_selected();
                 self.save_tasks();
             }
-            (KeyCode::Char('c'), _) => {
+            (KeyCode::Char('c'), _) if self.active_tab == TabView::Timer => {
                 self.tasks.clear_done();
                 self.save_tasks();
             }
@@ -277,5 +309,25 @@ mod tests {
         app.timer.toggle(t0 + Duration::from_secs(10));
         assert!(app.tick(t0 + Duration::from_secs(15)));
         assert_eq!(app.tasks.active_task().unwrap().pomodoros, 1);
+    }
+
+    #[test]
+    fn switches_between_timer_and_stats_tabs() {
+        let mut app = test_app(TimerConfig::default());
+        let t0 = Instant::now();
+
+        assert_eq!(app.active_tab, TabView::Timer);
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), t0);
+        assert_eq!(app.active_tab, TabView::Stats);
+
+        // Esc on Stats returns to Timer instead of quitting.
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), t0);
+        assert_eq!(app.active_tab, TabView::Timer);
+        assert!(!app.should_quit);
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE), t0);
+        assert_eq!(app.active_tab, TabView::Stats);
+        app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE), t0);
+        assert_eq!(app.active_tab, TabView::Timer);
     }
 }
