@@ -3,7 +3,7 @@ use std::time::Instant;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::tasks::TaskList;
-use crate::timer::{PomodoroTimer, TimerConfig};
+use crate::timer::{Phase, PomodoroTimer, TimerConfig};
 
 const MAX_TASK_TITLE_CHARS: usize = 80;
 
@@ -20,23 +20,44 @@ pub struct App {
     pub task_draft: String,
     pub bell_enabled: bool,
     pub should_quit: bool,
+    persist_storage: bool,
 }
 
 impl App {
     pub fn new(config: TimerConfig) -> Self {
+        Self::with_storage(config, TaskList::load_default(), true)
+    }
+
+    pub fn with_storage(config: TimerConfig, tasks: TaskList, persist_storage: bool) -> Self {
         Self {
             timer: PomodoroTimer::new(config),
-            tasks: TaskList::new(),
+            tasks,
             input_mode: InputMode::Normal,
             task_draft: String::new(),
             bell_enabled: true,
             should_quit: false,
+            persist_storage,
+        }
+    }
+
+    fn save_tasks(&self) {
+        if self.persist_storage {
+            let _ = self.tasks.save_default();
         }
     }
 
     /// Advances the timer and returns `true` when the terminal bell should ring.
     pub fn tick(&mut self, now: Instant) -> bool {
-        self.timer.tick(now).is_some() && self.bell_enabled
+        let Some(finished) = self.timer.tick(now) else {
+            return false;
+        };
+
+        if finished == Phase::Work {
+            self.tasks.increment_active_pomodoro();
+            self.save_tasks();
+        }
+
+        self.bell_enabled
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, now: Instant) {
@@ -65,7 +86,9 @@ impl App {
                 self.input_mode = InputMode::Normal;
             }
             (KeyCode::Enter, _) => {
-                self.tasks.add(&self.task_draft);
+                if self.tasks.add(&self.task_draft).is_some() {
+                    self.save_tasks();
+                }
                 self.task_draft.clear();
                 self.input_mode = InputMode::Normal;
             }
@@ -104,10 +127,22 @@ impl App {
             }
             (KeyCode::Char('j') | KeyCode::Down, _) => self.tasks.select_next(),
             (KeyCode::Char('k') | KeyCode::Up, _) => self.tasks.select_prev(),
-            (KeyCode::Enter, _) => self.tasks.activate_selected(),
-            (KeyCode::Char('x'), _) => self.tasks.toggle_selected(),
-            (KeyCode::Char('d'), _) => self.tasks.delete_selected(),
-            (KeyCode::Char('c'), _) => self.tasks.clear_done(),
+            (KeyCode::Enter, _) => {
+                self.tasks.activate_selected();
+                self.save_tasks();
+            }
+            (KeyCode::Char('x'), _) => {
+                self.tasks.toggle_selected();
+                self.save_tasks();
+            }
+            (KeyCode::Char('d'), _) => {
+                self.tasks.delete_selected();
+                self.save_tasks();
+            }
+            (KeyCode::Char('c'), _) => {
+                self.tasks.clear_done();
+                self.save_tasks();
+            }
             _ => {}
         }
     }
@@ -132,9 +167,13 @@ mod tests {
     use super::*;
     use crate::timer::TimerStatus;
 
+    fn test_app(config: TimerConfig) -> App {
+        App::with_storage(config, TaskList::new(), false)
+    }
+
     #[test]
     fn routes_timer_and_bell_shortcuts() {
-        let mut app = App::new(TimerConfig::default());
+        let mut app = test_app(TimerConfig::default());
         let t0 = Instant::now();
 
         app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE), t0);
@@ -152,7 +191,7 @@ mod tests {
 
     #[test]
     fn adds_task_via_inline_input_mode() {
-        let mut app = App::new(TimerConfig::default());
+        let mut app = test_app(TimerConfig::default());
         let t0 = Instant::now();
 
         app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE), t0);
@@ -170,7 +209,7 @@ mod tests {
 
     #[test]
     fn task_input_handles_cancel_editing_and_length_cap() {
-        let mut app = App::new(TimerConfig::default());
+        let mut app = test_app(TimerConfig::default());
         let t0 = Instant::now();
 
         app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE), t0);
@@ -192,5 +231,27 @@ mod tests {
         assert_eq!(app.input_mode, InputMode::Normal);
         assert!(app.task_draft.is_empty());
         assert!(app.tasks.items().is_empty());
+    }
+
+    #[test]
+    fn finishing_work_phase_increments_active_task_pomodoros() {
+        let cfg = TimerConfig {
+            work: Duration::from_secs(10),
+            short_break: Duration::from_secs(5),
+            long_break: Duration::from_secs(15),
+            rounds_before_long_break: 4,
+        };
+        let mut app = test_app(cfg);
+        app.tasks.add("finish api");
+        let t0 = Instant::now();
+
+        app.timer.toggle(t0);
+        assert!(app.tick(t0 + Duration::from_secs(10)));
+        assert_eq!(app.tasks.active_task().unwrap().pomodoros, 1);
+
+        // Short break completion should not increment task pomodoros.
+        app.timer.toggle(t0 + Duration::from_secs(10));
+        assert!(app.tick(t0 + Duration::from_secs(15)));
+        assert_eq!(app.tasks.active_task().unwrap().pomodoros, 1);
     }
 }

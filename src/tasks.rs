@@ -1,8 +1,24 @@
-#[derive(Debug, Clone, PartialEq, Eq)]
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Task {
     pub id: u64,
     pub title: String,
     pub done: bool,
+    #[serde(default)]
+    pub pomodoros: u32,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct StoredTasks {
+    #[serde(default)]
+    items: Vec<Task>,
+    #[serde(default)]
+    active_id: Option<u64>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -16,6 +32,56 @@ pub struct TaskList {
 impl TaskList {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn default_path() -> Option<PathBuf> {
+        dirs::data_local_dir().map(|dir| dir.join("fokust").join("tasks.json"))
+    }
+
+    pub fn load_default() -> Self {
+        Self::default_path()
+            .map(|path| Self::load_from(&path))
+            .unwrap_or_default()
+    }
+
+    pub fn load_from(path: &Path) -> Self {
+        let Ok(raw) = fs::read_to_string(path) else {
+            return Self::new();
+        };
+        let Ok(stored) = serde_json::from_str::<StoredTasks>(&raw) else {
+            return Self::new();
+        };
+
+        let next_id = stored.items.iter().map(|t| t.id).max().unwrap_or(0);
+        let active_id = stored
+            .active_id
+            .filter(|id| stored.items.iter().any(|t| t.id == *id && !t.done));
+
+        Self {
+            items: stored.items,
+            selected: 0,
+            active_id,
+            next_id,
+        }
+    }
+
+    pub fn save_default(&self) -> io::Result<()> {
+        let Some(path) = Self::default_path() else {
+            return Ok(());
+        };
+        self.save_to(&path)
+    }
+
+    pub fn save_to(&self, path: &Path) -> io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let payload = StoredTasks {
+            items: self.items.clone(),
+            active_id: self.active_id,
+        };
+        let body = serde_json::to_string_pretty(&payload).map_err(io::Error::other)?;
+        fs::write(path, body)
     }
 
     pub fn items(&self) -> &[Task] {
@@ -51,12 +117,22 @@ impl TaskList {
             id,
             title: cleaned.to_string(),
             done: false,
+            pomodoros: 0,
         });
         self.selected = self.items.len() - 1;
         if self.active_id.is_none() {
             self.active_id = Some(id);
         }
         Some(id)
+    }
+
+    pub fn increment_active_pomodoro(&mut self) {
+        let Some(id) = self.active_id else {
+            return;
+        };
+        if let Some(task) = self.items.iter_mut().find(|t| t.id == id) {
+            task.pomodoros += 1;
+        }
     }
 
     pub fn select_next(&mut self) {
@@ -126,6 +202,8 @@ impl TaskList {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     use super::*;
 
     #[test]
@@ -179,5 +257,36 @@ mod tests {
         assert_eq!(list.items().len(), 1);
         assert_eq!(list.selected_index(), Some(0));
         assert_eq!(list.active_id(), None);
+    }
+
+    #[test]
+    fn roundtrips_tasks_and_pomodoro_counts_on_disk() {
+        let unique = format!(
+            "fokust-tasks-{}-{}.json",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let path = std::env::temp_dir().join(unique);
+
+        let mut list = TaskList::new();
+        let first = list.add("ship persistence").unwrap();
+        list.increment_active_pomodoro();
+        list.increment_active_pomodoro();
+        list.add("add charts");
+        list.save_to(&path).unwrap();
+
+        let mut reloaded = TaskList::load_from(&path);
+        let _ = fs::remove_file(&path);
+
+        assert_eq!(reloaded.items().len(), 2);
+        assert_eq!(reloaded.active_id(), Some(first));
+        assert_eq!(reloaded.active_task().unwrap().pomodoros, 2);
+
+        // Next added ID must not collide with previously saved IDs.
+        let third = reloaded.add("polish readme").unwrap();
+        assert!(third > 2);
     }
 }

@@ -236,6 +236,11 @@ fn draw_tasks_pane(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
                 let is_active = active_id == Some(task.id);
                 let prefix = if is_active { "▶ " } else { "  " };
                 let check = if task.done { "[x] " } else { "[ ] " };
+                let badge = if task.pomodoros > 0 {
+                    format!(" ({})", task.pomodoros)
+                } else {
+                    String::new()
+                };
 
                 let text_style = if task.done {
                     Style::default()
@@ -247,12 +252,20 @@ fn draw_tasks_pane(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
                     Style::default().fg(Color::White)
                 };
 
-                let label = truncate_with_ellipsis(&task.title, max_item_chars.max(6));
-                ListItem::new(Line::from(vec![
+                let reserved = badge.chars().count();
+                let label = truncate_with_ellipsis(
+                    &task.title,
+                    max_item_chars.saturating_sub(reserved).max(6),
+                );
+                let mut spans = vec![
                     Span::styled(prefix, Style::default().fg(accent)),
                     Span::styled(check, text_style),
                     Span::styled(label, text_style),
-                ]))
+                ];
+                if !badge.is_empty() {
+                    spans.push(Span::styled(badge, Style::default().fg(Color::DarkGray)));
+                }
+                ListItem::new(Line::from(spans))
             })
             .collect();
 
