@@ -2,12 +2,12 @@ use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::config::AppConfig;
 use crate::stats::{FocusSession, SessionLog};
 use crate::tasks::TaskList;
 use crate::timer::{Phase, PomodoroTimer, TimerConfig};
 
 const MAX_TASK_TITLE_CHARS: usize = 80;
-const DEFAULT_DAILY_GOAL: u32 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputMode {
@@ -35,9 +35,12 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(config: TimerConfig) -> Self {
+    pub fn from_config(config: AppConfig) -> Self {
+        let config = config.sanitized();
         Self::with_storage(
-            config,
+            config.to_timer_config(),
+            config.daily_goal_sessions,
+            config.bell_enabled,
             TaskList::load_default(),
             SessionLog::load_default(),
             true,
@@ -45,20 +48,22 @@ impl App {
     }
 
     pub fn with_storage(
-        config: TimerConfig,
+        timer_config: TimerConfig,
+        daily_goal_sessions: u32,
+        bell_enabled: bool,
         tasks: TaskList,
         stats: SessionLog,
         persist_storage: bool,
     ) -> Self {
         Self {
-            timer: PomodoroTimer::new(config),
+            timer: PomodoroTimer::new(timer_config),
             tasks,
             stats,
             active_tab: TabView::Timer,
-            daily_goal_sessions: DEFAULT_DAILY_GOAL,
+            daily_goal_sessions: daily_goal_sessions.max(1),
             input_mode: InputMode::Normal,
             task_draft: String::new(),
-            bell_enabled: true,
+            bell_enabled,
             should_quit: false,
             persist_storage,
         }
@@ -224,7 +229,7 @@ mod tests {
     use crate::timer::TimerStatus;
 
     fn test_app(config: TimerConfig) -> App {
-        App::with_storage(config, TaskList::new(), SessionLog::new(), false)
+        App::with_storage(config, 4, true, TaskList::new(), SessionLog::new(), false)
     }
 
     #[test]

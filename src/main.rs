@@ -1,5 +1,6 @@
 mod app;
 mod clock;
+mod config;
 mod stats;
 mod tasks;
 mod timer;
@@ -12,17 +13,18 @@ use crossterm::event::{self, Event};
 use ratatui::DefaultTerminal;
 
 use app::App;
-use timer::TimerConfig;
+use config::AppConfig;
 
 fn main() -> io::Result<()> {
+    let config = AppConfig::load_default();
     let mut terminal = ratatui::init();
-    let result = run(&mut terminal);
+    let result = run(&mut terminal, config);
     ratatui::restore();
     result
 }
 
-fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
-    let mut app = App::new(TimerConfig::default());
+fn run(terminal: &mut DefaultTerminal, config: AppConfig) -> io::Result<()> {
+    let mut app = App::from_config(config);
 
     while !app.should_quit {
         let now = Instant::now();
