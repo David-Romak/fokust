@@ -60,6 +60,10 @@ fn draw_header(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
         TimerStatus::Finished => ("DONE", Color::Green),
     };
 
+    let today = chrono::Local::now().date_naive();
+    let today_mins = app.stats.today_minutes(today);
+    let today_count = app.stats.today_sessions(today);
+    let streak = app.stats.current_streak(today);
     let bell_label = if app.bell_enabled {
         "bell: on"
     } else {
@@ -85,7 +89,12 @@ fn draw_header(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
         ),
         Span::raw("   "),
         Span::styled(
-            format!("completed: {}", timer.completed_work_rounds()),
+            format!("today: {today_count} ({today_mins}m)"),
+            Style::default().fg(Color::DarkGray),
+        ),
+        Span::raw("   "),
+        Span::styled(
+            format!("streak: {streak}d"),
             Style::default().fg(Color::DarkGray),
         ),
         Span::raw("   "),
@@ -170,6 +179,10 @@ fn draw_timer_pane(frame: &mut Frame, app: &App, accent: Color, now: Instant, ar
     };
     hero_lines.push(active_line);
 
+    let timer_title = match timer.completed_work_rounds() {
+        0 => " Timer ".to_string(),
+        n => format!(" Timer ({n} this run) "),
+    };
     let vpad = if chunks[0].height >= 12 { 1 } else { 0 };
     let hero = Paragraph::new(hero_lines)
         .alignment(Alignment::Center)
@@ -178,7 +191,7 @@ fn draw_timer_pane(frame: &mut Frame, app: &App, accent: Color, now: Instant, ar
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(Color::DarkGray))
                 .padding(Padding::vertical(vpad))
-                .title(" Timer "),
+                .title(timer_title),
         );
     frame.render_widget(hero, chunks[0]);
 

@@ -2,6 +2,7 @@ use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::stats::{FocusSession, SessionLog};
 use crate::tasks::TaskList;
 use crate::timer::{Phase, PomodoroTimer, TimerConfig};
 
@@ -16,6 +17,7 @@ pub enum InputMode {
 pub struct App {
     pub timer: PomodoroTimer,
     pub tasks: TaskList,
+    pub stats: SessionLog,
     pub input_mode: InputMode,
     pub task_draft: String,
     pub bell_enabled: bool,
@@ -25,13 +27,24 @@ pub struct App {
 
 impl App {
     pub fn new(config: TimerConfig) -> Self {
-        Self::with_storage(config, TaskList::load_default(), true)
+        Self::with_storage(
+            config,
+            TaskList::load_default(),
+            SessionLog::load_default(),
+            true,
+        )
     }
 
-    pub fn with_storage(config: TimerConfig, tasks: TaskList, persist_storage: bool) -> Self {
+    pub fn with_storage(
+        config: TimerConfig,
+        tasks: TaskList,
+        stats: SessionLog,
+        persist_storage: bool,
+    ) -> Self {
         Self {
             timer: PomodoroTimer::new(config),
             tasks,
+            stats,
             input_mode: InputMode::Normal,
             task_draft: String::new(),
             bell_enabled: true,
@@ -46,6 +59,12 @@ impl App {
         }
     }
 
+    fn save_stats(&self) {
+        if self.persist_storage {
+            let _ = self.stats.save_default();
+        }
+    }
+
     /// Advances the timer and returns `true` when the terminal bell should ring.
     pub fn tick(&mut self, now: Instant) -> bool {
         let Some(finished) = self.timer.tick(now) else {
@@ -53,6 +72,11 @@ impl App {
         };
 
         if finished == Phase::Work {
+            let active_title = self.tasks.active_task().map(|t| t.title.clone());
+            let mins = ((self.timer.phase_duration().as_secs() + 30) / 60).max(1) as u32;
+            self.stats.record(FocusSession::now(mins, active_title));
+            self.save_stats();
+
             self.tasks.increment_active_pomodoro();
             self.save_tasks();
         }
@@ -168,7 +192,7 @@ mod tests {
     use crate::timer::TimerStatus;
 
     fn test_app(config: TimerConfig) -> App {
-        App::with_storage(config, TaskList::new(), false)
+        App::with_storage(config, TaskList::new(), SessionLog::new(), false)
     }
 
     #[test]

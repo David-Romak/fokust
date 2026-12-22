@@ -92,6 +92,10 @@ impl PomodoroTimer {
         self.status
     }
 
+    pub fn phase_duration(&self) -> Duration {
+        self.phase_duration
+    }
+
     pub fn completed_work_rounds(&self) -> u32 {
         self.completed_work_rounds
     }
