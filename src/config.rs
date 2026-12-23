@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::theme::ThemeName;
 use crate::timer::TimerConfig;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +18,7 @@ pub struct AppConfig {
     pub auto_start_breaks: bool,
     pub bell_enabled: bool,
     pub desktop_notifications: bool,
+    pub theme: ThemeName,
 }
 
 impl Default for AppConfig {
@@ -30,6 +32,7 @@ impl Default for AppConfig {
             auto_start_breaks: false,
             bell_enabled: true,
             desktop_notifications: true,
+            theme: ThemeName::Tomato,
         }
     }
 }

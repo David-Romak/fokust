@@ -5,6 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crate::config::AppConfig;
 use crate::stats::{FocusSession, SessionLog};
 use crate::tasks::TaskList;
+use crate::theme::ThemeName;
 use crate::timer::{Phase, PomodoroTimer};
 
 const MAX_TASK_TITLE_CHARS: usize = 80;
@@ -34,6 +35,7 @@ pub struct App {
     pub active_tab: TabView,
     pub daily_goal_sessions: u32,
     pub auto_start_breaks: bool,
+    pub theme: ThemeName,
     pub input_mode: InputMode,
     pub task_draft: String,
     pub bell_enabled: bool,
@@ -66,6 +68,7 @@ impl App {
             active_tab: TabView::Timer,
             daily_goal_sessions: config.daily_goal_sessions,
             auto_start_breaks: config.auto_start_breaks,
+            theme: config.theme,
             input_mode: InputMode::Normal,
             task_draft: String::new(),
             bell_enabled: config.bell_enabled,
@@ -189,6 +192,7 @@ impl App {
             (KeyCode::Char('-'), _) => self.timer.adjust_duration(-60, now),
             (KeyCode::Char('b'), _) => self.bell_enabled = !self.bell_enabled,
             (KeyCode::Char('a'), _) => self.auto_start_breaks = !self.auto_start_breaks,
+            (KeyCode::Char('t'), _) => self.theme = self.theme.next(),
             (KeyCode::Char('n'), _) if self.active_tab == TabView::Timer => {
                 self.task_draft.clear();
                 self.input_mode = InputMode::AddingTask;

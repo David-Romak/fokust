@@ -4,6 +4,7 @@ mod config;
 mod notify;
 mod stats;
 mod tasks;
+mod theme;
 mod timer;
 mod ui;
 

@@ -3,7 +3,7 @@ use std::time::Instant;
 use chrono::Local;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Bar, BarChart, BarGroup, Block, Borders, Gauge, List, ListItem, ListState, Padding, Paragraph,
@@ -11,7 +11,8 @@ use ratatui::widgets::{
 
 use crate::app::{App, InputMode, TabView};
 use crate::clock;
-use crate::timer::{Phase, TimerStatus};
+use crate::theme::Palette;
+use crate::timer::TimerStatus;
 
 const NARROW_STACK_WIDTH: u16 = 88;
 
@@ -35,19 +36,19 @@ pub fn draw(frame: &mut Frame, app: &App, now: Instant) {
         ])
         .split(area);
 
-    let accent = phase_color(app.timer.phase());
-    draw_header(frame, app, accent, outer[0]);
+    let palette = app.theme.palette();
+    draw_header(frame, app, palette, outer[0]);
 
     match app.active_tab {
         TabView::Timer => {
             let (timer_area, tasks_area) = split_main_panes(outer[1]);
-            draw_timer_pane(frame, app, accent, now, timer_area);
-            draw_tasks_pane(frame, app, accent, tasks_area);
+            draw_timer_pane(frame, app, palette, now, timer_area);
+            draw_tasks_pane(frame, app, palette, tasks_area);
         }
-        TabView::Stats => draw_stats_view(frame, app, accent, outer[1]),
+        TabView::Stats => draw_stats_view(frame, app, palette, outer[1]),
     }
 
-    draw_footer(frame, app, accent, outer[2]);
+    draw_footer(frame, app, palette, outer[2]);
 }
 
 pub fn split_main_panes(area: Rect) -> (Rect, Rect) {
@@ -66,13 +67,14 @@ pub fn split_main_panes(area: Rect) -> (Rect, Rect) {
     }
 }
 
-fn draw_header(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
+fn draw_header(frame: &mut Frame, app: &App, p: Palette, area: Rect) {
     let timer = &app.timer;
+    let accent = p.phase_color(timer.phase());
     let (status_label, status_color) = match timer.status() {
-        TimerStatus::Idle => ("READY", Color::DarkGray),
+        TimerStatus::Idle => ("READY", p.muted),
         TimerStatus::Running => ("RUNNING", accent),
-        TimerStatus::Paused => ("PAUSED", Color::Yellow),
-        TimerStatus::Finished => ("DONE", Color::Green),
+        TimerStatus::Paused => ("PAUSED", p.paused),
+        TimerStatus::Finished => ("DONE", p.done),
     };
 
     let today = Local::now().date_naive();
@@ -92,19 +94,19 @@ fn draw_header(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
 
     let timer_tab_style = if app.active_tab == TabView::Timer {
         Style::default()
-            .fg(Color::Black)
+            .fg(p.tab_fg)
             .bg(accent)
             .add_modifier(Modifier::BOLD)
     } else {
-        Style::default().fg(Color::DarkGray)
+        Style::default().fg(p.muted)
     };
     let stats_tab_style = if app.active_tab == TabView::Stats {
         Style::default()
-            .fg(Color::Black)
+            .fg(p.tab_fg)
             .bg(accent)
             .add_modifier(Modifier::BOLD)
     } else {
-        Style::default().fg(Color::DarkGray)
+        Style::default().fg(p.muted)
     };
 
     let header = Paragraph::new(Line::from(vec![
@@ -131,36 +133,34 @@ fn draw_header(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
         Span::raw("   "),
         Span::styled(
             format!("today: {today_count} ({today_mins}m)"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(p.muted),
         ),
         Span::raw("  "),
-        Span::styled(
-            format!("streak: {streak}d"),
-            Style::default().fg(Color::DarkGray),
-        ),
+        Span::styled(format!("streak: {streak}d"), Style::default().fg(p.muted)),
         Span::raw("  "),
-        Span::styled(auto_label, Style::default().fg(Color::DarkGray)),
+        Span::styled(auto_label, Style::default().fg(p.muted)),
         Span::raw("  "),
-        Span::styled(bell_label, Style::default().fg(Color::DarkGray)),
+        Span::styled(bell_label, Style::default().fg(p.muted)),
     ]))
     .block(
         Block::default()
             .borders(Borders::BOTTOM)
-            .border_style(Style::default().fg(Color::DarkGray)),
+            .border_style(Style::default().fg(p.border)),
     );
     frame.render_widget(header, area);
 }
 
-fn draw_timer_pane(frame: &mut Frame, app: &App, accent: Color, now: Instant, area: Rect) {
+fn draw_timer_pane(frame: &mut Frame, app: &App, p: Palette, now: Instant, area: Rect) {
     let timer = &app.timer;
+    let accent = p.phase_color(timer.phase());
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(10), Constraint::Length(3)])
         .split(area);
 
     let clock_color = match timer.status() {
-        TimerStatus::Paused => Color::Yellow,
-        TimerStatus::Finished => Color::Green,
+        TimerStatus::Paused => p.paused,
+        TimerStatus::Finished => p.done,
         _ => accent,
     };
 
@@ -185,9 +185,7 @@ fn draw_timer_pane(frame: &mut Frame, app: &App, accent: Color, now: Instant, ar
                 timer.phase().label(),
                 timer.next_phase().label()
             ),
-            Style::default()
-                .fg(Color::Green)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(p.done).add_modifier(Modifier::BOLD),
         ))
     } else {
         Line::from(vec![
@@ -198,7 +196,7 @@ fn draw_timer_pane(frame: &mut Frame, app: &App, accent: Color, now: Instant, ar
                     timer.current_cycle_completed(),
                     timer.rounds_per_cycle()
                 ),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(p.muted),
             ),
         ])
     };
@@ -207,24 +205,22 @@ fn draw_timer_pane(frame: &mut Frame, app: &App, accent: Color, now: Instant, ar
     let max_title_chars = chunks[0].width.saturating_sub(16) as usize;
     let active_line = match app.tasks.active_task() {
         Some(task) => Line::from(vec![
-            Span::styled("focusing: ", Style::default().fg(Color::DarkGray)),
+            Span::styled("focusing: ", Style::default().fg(p.muted)),
             Span::styled(
                 truncate_with_ellipsis(&task.title, max_title_chars.max(8)),
-                Style::default()
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(p.text).add_modifier(Modifier::BOLD),
             ),
         ]),
         None => Line::from(Span::styled(
             "no active task — press n to add one",
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(p.muted),
         )),
     };
     hero_lines.push(active_line);
 
     let timer_title = match timer.completed_work_rounds() {
-        0 => " Timer ".to_string(),
-        n => format!(" Timer ({n} this run) "),
+        0 => format!(" Timer [{}] ", app.theme.label()),
+        n => format!(" Timer ({n} this run) [{}] ", app.theme.label()),
     };
     let vpad = if chunks[0].height >= 12 { 1 } else { 0 };
     let hero = Paragraph::new(hero_lines)
@@ -232,7 +228,7 @@ fn draw_timer_pane(frame: &mut Frame, app: &App, accent: Color, now: Instant, ar
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::DarkGray))
+                .border_style(Style::default().fg(p.border))
                 .padding(Padding::vertical(vpad))
                 .title(timer_title),
         );
@@ -244,7 +240,7 @@ fn draw_timer_pane(frame: &mut Frame, app: &App, accent: Color, now: Instant, ar
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::DarkGray)),
+                .border_style(Style::default().fg(p.border)),
         )
         .gauge_style(Style::default().fg(accent))
         .ratio(ratio)
@@ -252,7 +248,8 @@ fn draw_timer_pane(frame: &mut Frame, app: &App, accent: Color, now: Instant, ar
     frame.render_widget(gauge, chunks[1]);
 }
 
-fn draw_tasks_pane(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
+fn draw_tasks_pane(frame: &mut Frame, app: &App, p: Palette, area: Rect) {
+    let accent = p.phase_color(app.timer.phase());
     let adding = app.input_mode == InputMode::AddingTask;
     let chunks = if adding {
         Layout::default()
@@ -271,13 +268,13 @@ fn draw_tasks_pane(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
 
     let list_block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::DarkGray))
+        .border_style(Style::default().fg(p.border))
         .padding(Padding::horizontal(1))
         .title(title);
 
     if app.tasks.items().is_empty() {
         let empty = Paragraph::new("Queue is empty.\nPress n to add a focus task.")
-            .style(Style::default().fg(Color::DarkGray))
+            .style(Style::default().fg(p.muted))
             .block(list_block);
         frame.render_widget(empty, chunks[0]);
     } else {
@@ -300,12 +297,12 @@ fn draw_tasks_pane(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
 
                 let text_style = if task.done {
                     Style::default()
-                        .fg(Color::DarkGray)
+                        .fg(p.muted)
                         .add_modifier(Modifier::CROSSED_OUT)
                 } else if is_active {
                     Style::default().fg(accent).add_modifier(Modifier::BOLD)
                 } else {
-                    Style::default().fg(Color::White)
+                    Style::default().fg(p.text)
                 };
 
                 let reserved = badge.chars().count();
@@ -319,7 +316,7 @@ fn draw_tasks_pane(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
                     Span::styled(label, text_style),
                 ];
                 if !badge.is_empty() {
-                    spans.push(Span::styled(badge, Style::default().fg(Color::DarkGray)));
+                    spans.push(Span::styled(badge, Style::default().fg(p.muted)));
                 }
                 ListItem::new(Line::from(spans))
             })
@@ -344,7 +341,7 @@ fn draw_tasks_pane(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
 
         let input = Paragraph::new(Line::from(vec![
             Span::styled("> ", Style::default().fg(accent)),
-            Span::styled(visible_draft, Style::default().fg(Color::White)),
+            Span::styled(visible_draft, Style::default().fg(p.text)),
             Span::styled("█", Style::default().fg(accent)),
         ]))
         .block(input_block);
@@ -352,7 +349,8 @@ fn draw_tasks_pane(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
     }
 }
 
-fn draw_stats_view(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
+fn draw_stats_view(frame: &mut Frame, app: &App, p: Palette, area: Rect) {
+    let accent = p.phase_color(app.timer.phase());
     let today = Local::now().date_naive();
     let rows = Layout::default()
         .direction(Direction::Vertical)
@@ -376,32 +374,30 @@ fn draw_stats_view(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
 
     let summary = Paragraph::new(vec![
         Line::from(vec![
-            Span::styled("Today: ", Style::default().fg(Color::DarkGray)),
+            Span::styled("Today: ", Style::default().fg(p.muted)),
             Span::styled(
                 format!("{today_mins}m ({today_sessions} runs)"),
                 Style::default().fg(accent).add_modifier(Modifier::BOLD),
             ),
             Span::raw("   "),
-            Span::styled("Streak: ", Style::default().fg(Color::DarkGray)),
+            Span::styled("Streak: ", Style::default().fg(p.muted)),
             Span::styled(
                 format!("{streak}d"),
-                Style::default()
-                    .fg(Color::Green)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(p.done).add_modifier(Modifier::BOLD),
             ),
         ]),
         Line::from(vec![
-            Span::styled("All-time: ", Style::default().fg(Color::DarkGray)),
+            Span::styled("All-time: ", Style::default().fg(p.muted)),
             Span::styled(
                 format!("{total_mins}m across {total_sessions} sessions"),
-                Style::default().fg(Color::White),
+                Style::default().fg(p.text),
             ),
         ]),
     ])
     .block(
         Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::DarkGray))
+            .border_style(Style::default().fg(p.border))
             .padding(Padding::horizontal(1))
             .title(" Overview "),
     );
@@ -413,10 +409,10 @@ fn draw_stats_view(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::DarkGray))
+                .border_style(Style::default().fg(p.border))
                 .title(format!(" Daily Goal ({today_sessions}/{goal}) ")),
         )
-        .gauge_style(Style::default().fg(Color::Green))
+        .gauge_style(Style::default().fg(p.done))
         .ratio(goal_ratio)
         .label(format!("{:.0}%", goal_ratio * 100.0));
     frame.render_widget(goal_gauge, top_cols[1]);
@@ -430,11 +426,7 @@ fn draw_stats_view(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
                 .value(*mins)
                 .text_value(format!("{mins}m"))
                 .style(Style::default().fg(accent))
-                .value_style(
-                    Style::default()
-                        .fg(Color::White)
-                        .add_modifier(Modifier::BOLD),
-                )
+                .value_style(Style::default().fg(p.text).add_modifier(Modifier::BOLD))
         })
         .collect();
 
@@ -442,7 +434,7 @@ fn draw_stats_view(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::DarkGray))
+                .border_style(Style::default().fg(p.border))
                 .padding(Padding::horizontal(1))
                 .title(" Last 7 Days (focus minutes) "),
         )
@@ -454,14 +446,14 @@ fn draw_stats_view(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
     let recent = app.stats.recent(5);
     let recent_block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::DarkGray))
+        .border_style(Style::default().fg(p.border))
         .padding(Padding::horizontal(1))
         .title(" Recent Sessions ");
 
     let recent_lines: Vec<Line> = if recent.is_empty() {
         vec![Line::from(Span::styled(
             "No completed focus sessions yet. Finish a focus round to log your first entry.",
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(p.muted),
         ))]
     } else {
         recent
@@ -471,13 +463,13 @@ fn draw_stats_view(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
                 Line::from(vec![
                     Span::styled(
                         format!("{}  ", s.date.format("%Y-%m-%d")),
-                        Style::default().fg(Color::DarkGray),
+                        Style::default().fg(p.muted),
                     ),
                     Span::styled(
                         format!("{:>3}m  ", s.duration_mins),
                         Style::default().fg(accent).add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled(task, Style::default().fg(Color::White)),
+                    Span::styled(task, Style::default().fg(p.text)),
                 ])
             })
             .collect()
@@ -485,7 +477,8 @@ fn draw_stats_view(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
     frame.render_widget(Paragraph::new(recent_lines).block(recent_block), rows[2]);
 }
 
-fn draw_footer(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
+fn draw_footer(frame: &mut Frame, app: &App, p: Palette, area: Rect) {
+    let accent = p.phase_color(app.timer.phase());
     let line = match (app.active_tab, app.input_mode) {
         (_, InputMode::AddingTask) => Line::from(vec![
             Span::styled("Enter", Style::default().fg(accent)),
@@ -502,6 +495,8 @@ fn draw_footer(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
             Span::raw(" timer  "),
             Span::styled("Space", Style::default().fg(accent)),
             Span::raw(" start/pause  "),
+            Span::styled("t", Style::default().fg(accent)),
+            Span::raw(" theme  "),
             Span::styled("q", Style::default().fg(accent)),
             Span::raw(" quit"),
         ]),
@@ -512,14 +507,12 @@ fn draw_footer(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
             Span::raw(" stats  "),
             Span::styled("+/-", Style::default().fg(accent)),
             Span::raw(" ±1m  "),
-            Span::styled("r", Style::default().fg(accent)),
-            Span::raw(" reset  "),
-            Span::styled("s", Style::default().fg(accent)),
-            Span::raw(" skip  "),
+            Span::styled("a", Style::default().fg(accent)),
+            Span::raw(" auto  "),
+            Span::styled("t", Style::default().fg(accent)),
+            Span::raw(" theme  "),
             Span::styled("n", Style::default().fg(accent)),
             Span::raw(" task  "),
-            Span::styled("Enter", Style::default().fg(accent)),
-            Span::raw(" focus  "),
             Span::styled("q", Style::default().fg(accent)),
             Span::raw(" quit"),
         ]),
@@ -527,7 +520,7 @@ fn draw_footer(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
 
     let footer = Paragraph::new(line)
         .alignment(Alignment::Center)
-        .style(Style::default().fg(Color::DarkGray));
+        .style(Style::default().fg(p.muted));
     frame.render_widget(footer, area);
 }
 
@@ -556,14 +549,6 @@ fn visible_tail(text: &str, max_chars: usize) -> &str {
         .map(|(i, _)| i)
         .unwrap_or(text.len());
     &text[byte_idx..]
-}
-
-fn phase_color(phase: Phase) -> Color {
-    match phase {
-        Phase::Work => Color::LightRed,
-        Phase::ShortBreak => Color::Green,
-        Phase::LongBreak => Color::Cyan,
-    }
 }
 
 fn centered_rect(max_width: u16, max_height: u16, area: Rect) -> Rect {
