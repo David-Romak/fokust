@@ -79,6 +79,11 @@ fn draw_header(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
     let today_mins = app.stats.today_minutes(today);
     let today_count = app.stats.today_sessions(today);
     let streak = app.stats.current_streak(today);
+    let auto_label = if app.auto_start_breaks {
+        "auto: on"
+    } else {
+        "auto: off"
+    };
     let bell_label = if app.bell_enabled {
         "bell: on"
     } else {
@@ -128,12 +133,14 @@ fn draw_header(frame: &mut Frame, app: &App, accent: Color, area: Rect) {
             format!("today: {today_count} ({today_mins}m)"),
             Style::default().fg(Color::DarkGray),
         ),
-        Span::raw("   "),
+        Span::raw("  "),
         Span::styled(
             format!("streak: {streak}d"),
             Style::default().fg(Color::DarkGray),
         ),
-        Span::raw("   "),
+        Span::raw("  "),
+        Span::styled(auto_label, Style::default().fg(Color::DarkGray)),
+        Span::raw("  "),
         Span::styled(bell_label, Style::default().fg(Color::DarkGray)),
     ]))
     .block(

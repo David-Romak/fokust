@@ -1,12 +1,13 @@
 mod app;
 mod clock;
 mod config;
+mod notify;
 mod stats;
 mod tasks;
 mod timer;
 mod ui;
 
-use std::io::{self, Write};
+use std::io;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event};
@@ -28,8 +29,13 @@ fn run(terminal: &mut DefaultTerminal, config: AppConfig) -> io::Result<()> {
 
     while !app.should_quit {
         let now = Instant::now();
-        if app.tick(now) {
-            ring_bell();
+        if let Some(done) = app.tick(now) {
+            notify::notify_phase_complete(
+                done.finished,
+                done.next,
+                app.bell_enabled,
+                app.desktop_notifications,
+            );
         }
 
         terminal.draw(|frame| ui::draw(frame, &app, now))?;
@@ -42,10 +48,4 @@ fn run(terminal: &mut DefaultTerminal, config: AppConfig) -> io::Result<()> {
     }
 
     Ok(())
-}
-
-fn ring_bell() {
-    let mut out = io::stdout();
-    let _ = out.write_all(b"\x07");
-    let _ = out.flush();
 }

@@ -14,7 +14,9 @@ pub struct AppConfig {
     pub long_break_mins: u64,
     pub rounds_before_long_break: u32,
     pub daily_goal_sessions: u32,
+    pub auto_start_breaks: bool,
     pub bell_enabled: bool,
+    pub desktop_notifications: bool,
 }
 
 impl Default for AppConfig {
@@ -25,7 +27,9 @@ impl Default for AppConfig {
             long_break_mins: 15,
             rounds_before_long_break: 4,
             daily_goal_sessions: 4,
+            auto_start_breaks: false,
             bell_enabled: true,
+            desktop_notifications: true,
         }
     }
 }

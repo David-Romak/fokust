@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crate::config::AppConfig;
 use crate::stats::{FocusSession, SessionLog};
 use crate::tasks::TaskList;
-use crate::timer::{Phase, PomodoroTimer, TimerConfig};
+use crate::timer::{Phase, PomodoroTimer};
 
 const MAX_TASK_TITLE_CHARS: usize = 80;
 
@@ -21,26 +21,31 @@ pub enum TabView {
     Stats,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhaseCompletion {
+    pub finished: Phase,
+    pub next: Phase,
+}
+
 pub struct App {
     pub timer: PomodoroTimer,
     pub tasks: TaskList,
     pub stats: SessionLog,
     pub active_tab: TabView,
     pub daily_goal_sessions: u32,
+    pub auto_start_breaks: bool,
     pub input_mode: InputMode,
     pub task_draft: String,
     pub bell_enabled: bool,
+    pub desktop_notifications: bool,
     pub should_quit: bool,
     persist_storage: bool,
 }
 
 impl App {
     pub fn from_config(config: AppConfig) -> Self {
-        let config = config.sanitized();
         Self::with_storage(
-            config.to_timer_config(),
-            config.daily_goal_sessions,
-            config.bell_enabled,
+            config,
             TaskList::load_default(),
             SessionLog::load_default(),
             true,
@@ -48,22 +53,23 @@ impl App {
     }
 
     pub fn with_storage(
-        timer_config: TimerConfig,
-        daily_goal_sessions: u32,
-        bell_enabled: bool,
+        config: AppConfig,
         tasks: TaskList,
         stats: SessionLog,
         persist_storage: bool,
     ) -> Self {
+        let config = config.sanitized();
         Self {
-            timer: PomodoroTimer::new(timer_config),
+            timer: PomodoroTimer::new(config.to_timer_config()),
             tasks,
             stats,
             active_tab: TabView::Timer,
-            daily_goal_sessions: daily_goal_sessions.max(1),
+            daily_goal_sessions: config.daily_goal_sessions,
+            auto_start_breaks: config.auto_start_breaks,
             input_mode: InputMode::Normal,
             task_draft: String::new(),
-            bell_enabled,
+            bell_enabled: config.bell_enabled,
+            desktop_notifications: config.desktop_notifications,
             should_quit: false,
             persist_storage,
         }
@@ -88,11 +94,10 @@ impl App {
         }
     }
 
-    /// Advances the timer and returns `true` when the terminal bell should ring.
-    pub fn tick(&mut self, now: Instant) -> bool {
-        let Some(finished) = self.timer.tick(now) else {
-            return false;
-        };
+    /// Advances the timer and returns completion metadata on the tick a phase ends.
+    pub fn tick(&mut self, now: Instant) -> Option<PhaseCompletion> {
+        let finished = self.timer.tick(now)?;
+        let next = self.timer.next_phase();
 
         if finished == Phase::Work {
             let active_title = self.tasks.active_task().map(|t| t.title.clone());
@@ -102,9 +107,14 @@ impl App {
 
             self.tasks.increment_active_pomodoro();
             self.save_tasks();
+
+            if self.auto_start_breaks {
+                self.timer.advance_phase();
+                self.timer.start_or_resume(now);
+            }
         }
 
-        self.bell_enabled
+        Some(PhaseCompletion { finished, next })
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, now: Instant) {
@@ -178,6 +188,7 @@ impl App {
             (KeyCode::Char('+') | KeyCode::Char('='), _) => self.timer.adjust_duration(60, now),
             (KeyCode::Char('-'), _) => self.timer.adjust_duration(-60, now),
             (KeyCode::Char('b'), _) => self.bell_enabled = !self.bell_enabled,
+            (KeyCode::Char('a'), _) => self.auto_start_breaks = !self.auto_start_breaks,
             (KeyCode::Char('n'), _) if self.active_tab == TabView::Timer => {
                 self.task_draft.clear();
                 self.input_mode = InputMode::AddingTask;
@@ -228,13 +239,13 @@ mod tests {
     use super::*;
     use crate::timer::TimerStatus;
 
-    fn test_app(config: TimerConfig) -> App {
-        App::with_storage(config, 4, true, TaskList::new(), SessionLog::new(), false)
+    fn test_app(config: AppConfig) -> App {
+        App::with_storage(config, TaskList::new(), SessionLog::new(), false)
     }
 
     #[test]
     fn routes_timer_and_bell_shortcuts() {
-        let mut app = test_app(TimerConfig::default());
+        let mut app = test_app(AppConfig::default());
         let t0 = Instant::now();
 
         app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE), t0);
@@ -242,6 +253,9 @@ mod tests {
 
         app.handle_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE), t0);
         assert!(!app.bell_enabled);
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE), t0);
+        assert!(app.auto_start_breaks);
 
         app.handle_key(KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE), t0);
         assert_eq!(app.timer.remaining(t0), Duration::from_secs(26 * 60));
@@ -252,7 +266,7 @@ mod tests {
 
     #[test]
     fn adds_task_via_inline_input_mode() {
-        let mut app = test_app(TimerConfig::default());
+        let mut app = test_app(AppConfig::default());
         let t0 = Instant::now();
 
         app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE), t0);
@@ -270,7 +284,7 @@ mod tests {
 
     #[test]
     fn task_input_handles_cancel_editing_and_length_cap() {
-        let mut app = test_app(TimerConfig::default());
+        let mut app = test_app(AppConfig::default());
         let t0 = Instant::now();
 
         app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE), t0);
@@ -296,29 +310,52 @@ mod tests {
 
     #[test]
     fn finishing_work_phase_increments_active_task_pomodoros() {
-        let cfg = TimerConfig {
-            work: Duration::from_secs(10),
-            short_break: Duration::from_secs(5),
-            long_break: Duration::from_secs(15),
-            rounds_before_long_break: 4,
+        let cfg = AppConfig {
+            work_mins: 1,
+            short_break_mins: 1,
+            ..AppConfig::default()
         };
         let mut app = test_app(cfg);
         app.tasks.add("finish api");
         let t0 = Instant::now();
 
         app.timer.toggle(t0);
-        assert!(app.tick(t0 + Duration::from_secs(10)));
+        let done = app.tick(t0 + Duration::from_secs(60)).unwrap();
+        assert_eq!(done.finished, Phase::Work);
+        assert_eq!(done.next, Phase::ShortBreak);
         assert_eq!(app.tasks.active_task().unwrap().pomodoros, 1);
 
         // Short break completion should not increment task pomodoros.
-        app.timer.toggle(t0 + Duration::from_secs(10));
-        assert!(app.tick(t0 + Duration::from_secs(15)));
+        app.timer.toggle(t0 + Duration::from_secs(60));
+        let brk = app.tick(t0 + Duration::from_secs(120)).unwrap();
+        assert_eq!(brk.finished, Phase::ShortBreak);
+        assert_eq!(app.tasks.active_task().unwrap().pomodoros, 1);
+    }
+
+    #[test]
+    fn auto_start_breaks_immediately_runs_break_after_work() {
+        let cfg = AppConfig {
+            work_mins: 1,
+            short_break_mins: 1,
+            auto_start_breaks: true,
+            ..AppConfig::default()
+        };
+        let mut app = test_app(cfg);
+        app.tasks.add("review pr");
+        let t0 = Instant::now();
+
+        app.timer.toggle(t0);
+        let event = app.tick(t0 + Duration::from_secs(60)).unwrap();
+        assert_eq!(event.finished, Phase::Work);
+        assert_eq!(event.next, Phase::ShortBreak);
+        assert_eq!(app.timer.phase(), Phase::ShortBreak);
+        assert_eq!(app.timer.status(), TimerStatus::Running);
         assert_eq!(app.tasks.active_task().unwrap().pomodoros, 1);
     }
 
     #[test]
     fn switches_between_timer_and_stats_tabs() {
-        let mut app = test_app(TimerConfig::default());
+        let mut app = test_app(AppConfig::default());
         let t0 = Instant::now();
 
         assert_eq!(app.active_tab, TabView::Timer);
