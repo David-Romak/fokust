@@ -6,6 +6,7 @@ description = "Terminal focus timer and Pomodoro dashboard"
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
 crossterm = "0.29"
 dirs = "7"
 ratatui = "0.30"

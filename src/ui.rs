@@ -79,17 +79,16 @@ fn draw_header(frame: &mut Frame, app: &App, p: Palette, area: Rect) {
 
     let today = Local::now().date_naive();
     let today_mins = app.stats.today_minutes(today);
-    let today_count = app.stats.today_sessions(today);
     let streak = app.stats.current_streak(today);
     let auto_label = if app.auto_start_breaks {
-        "auto: on"
+        "auto:on"
     } else {
-        "auto: off"
+        "auto:off"
     };
     let bell_label = if app.bell_enabled {
-        "bell: on"
+        "bell:on"
     } else {
-        "bell: off"
+        "bell:off"
     };
 
     let timer_tab_style = if app.active_tab == TabView::Timer {
@@ -114,11 +113,11 @@ fn draw_header(frame: &mut Frame, app: &App, p: Palette, area: Rect) {
             "fokust",
             Style::default().fg(accent).add_modifier(Modifier::BOLD),
         ),
-        Span::raw("  "),
+        Span::raw(" "),
         Span::styled(" 1 Timer ", timer_tab_style),
         Span::raw(" "),
         Span::styled(" 2 Stats ", stats_tab_style),
-        Span::raw("   "),
+        Span::raw("  "),
         Span::styled(
             format!("[{}]", timer.phase().label()),
             Style::default().fg(accent),
@@ -130,16 +129,14 @@ fn draw_header(frame: &mut Frame, app: &App, p: Palette, area: Rect) {
                 .fg(status_color)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::raw("   "),
+        Span::raw("  "),
         Span::styled(
-            format!("today: {today_count} ({today_mins}m)"),
+            format!("{today_mins}m·{streak}d"),
             Style::default().fg(p.muted),
         ),
         Span::raw("  "),
-        Span::styled(format!("streak: {streak}d"), Style::default().fg(p.muted)),
-        Span::raw("  "),
         Span::styled(auto_label, Style::default().fg(p.muted)),
-        Span::raw("  "),
+        Span::raw(" "),
         Span::styled(bell_label, Style::default().fg(p.muted)),
     ]))
     .block(

@@ -1,9 +1,10 @@
+use clap::ValueEnum;
 use ratatui::style::Color;
 use serde::{Deserialize, Serialize};
 
 use crate::timer::Phase;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeName {
     #[default]

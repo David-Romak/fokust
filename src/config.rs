@@ -77,6 +77,37 @@ impl AppConfig {
             rounds_before_long_break: self.rounds_before_long_break,
         }
     }
+
+    pub fn sample_toml() -> String {
+        [
+            "# fokust configuration",
+            "work_mins = 25",
+            "short_break_mins = 5",
+            "long_break_mins = 15",
+            "rounds_before_long_break = 4",
+            "daily_goal_sessions = 4",
+            "auto_start_breaks = false",
+            "bell_enabled = true",
+            "desktop_notifications = true",
+            "# Options: tomato, everforest, catppuccin, mono",
+            "theme = \"tomato\"",
+            "",
+        ]
+        .join("\n")
+    }
+
+    /// Writes a starter config file if it does not already exist.
+    /// Returns `Ok(true)` when created, or `Ok(false)` if already present.
+    pub fn write_sample_to(path: &Path) -> std::io::Result<bool> {
+        if path.exists() {
+            return Ok(false);
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, Self::sample_toml())?;
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
@@ -140,5 +171,25 @@ mod tests {
 
         assert_eq!(loaded.work_mins, 45);
         assert_eq!(loaded.daily_goal_sessions, 6);
+    }
+
+    #[test]
+    fn sample_toml_parses_to_default_config_and_does_not_overwrite() {
+        let parsed = AppConfig::parse_toml(&AppConfig::sample_toml()).unwrap();
+        assert_eq!(parsed, AppConfig::default());
+
+        let unique = format!(
+            "fokust-init-{}-{}.toml",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let path = std::env::temp_dir().join(unique);
+
+        assert!(AppConfig::write_sample_to(&path).unwrap());
+        assert!(!AppConfig::write_sample_to(&path).unwrap());
+        let _ = fs::remove_file(&path);
     }
 }
