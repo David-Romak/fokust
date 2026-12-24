@@ -6,7 +6,8 @@ use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Bar, BarChart, BarGroup, Block, Borders, Gauge, List, ListItem, ListState, Padding, Paragraph,
+    Bar, BarChart, BarGroup, Block, Borders, Clear, Gauge, List, ListItem, ListState, Padding,
+    Paragraph,
 };
 
 use crate::app::{App, InputMode, TabView};
@@ -49,6 +50,10 @@ pub fn draw(frame: &mut Frame, app: &App, now: Instant) {
     }
 
     draw_footer(frame, app, palette, outer[2]);
+
+    if app.show_help {
+        draw_help_modal(frame, app, palette);
+    }
 }
 
 pub fn split_main_panes(area: Rect) -> (Rect, Rect) {
@@ -494,6 +499,8 @@ fn draw_footer(frame: &mut Frame, app: &App, p: Palette, area: Rect) {
             Span::raw(" start/pause  "),
             Span::styled("t", Style::default().fg(accent)),
             Span::raw(" theme  "),
+            Span::styled("?", Style::default().fg(accent)),
+            Span::raw(" help  "),
             Span::styled("q", Style::default().fg(accent)),
             Span::raw(" quit"),
         ]),
@@ -502,14 +509,12 @@ fn draw_footer(frame: &mut Frame, app: &App, p: Palette, area: Rect) {
             Span::raw(" start/pause  "),
             Span::styled("Tab", Style::default().fg(accent)),
             Span::raw(" stats  "),
-            Span::styled("+/-", Style::default().fg(accent)),
-            Span::raw(" ±1m  "),
-            Span::styled("a", Style::default().fg(accent)),
-            Span::raw(" auto  "),
-            Span::styled("t", Style::default().fg(accent)),
-            Span::raw(" theme  "),
             Span::styled("n", Style::default().fg(accent)),
             Span::raw(" task  "),
+            Span::styled("t", Style::default().fg(accent)),
+            Span::raw(" theme  "),
+            Span::styled("?", Style::default().fg(accent)),
+            Span::raw(" help  "),
             Span::styled("q", Style::default().fg(accent)),
             Span::raw(" quit"),
         ]),
@@ -519,6 +524,58 @@ fn draw_footer(frame: &mut Frame, app: &App, p: Palette, area: Rect) {
         .alignment(Alignment::Center)
         .style(Style::default().fg(p.muted));
     frame.render_widget(footer, area);
+}
+
+fn draw_help_modal(frame: &mut Frame, app: &App, p: Palette) {
+    let accent = p.phase_color(app.timer.phase());
+    let popup = centered_rect(58, 21, frame.area());
+
+    let row = |key: &'static str, desc: &'static str| {
+        Line::from(vec![
+            Span::styled(
+                format!("  {key:<16}"),
+                Style::default().fg(accent).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(desc, Style::default().fg(p.text)),
+        ])
+    };
+    let section = |title: &'static str| {
+        Line::from(Span::styled(
+            title,
+            Style::default().fg(p.muted).add_modifier(Modifier::BOLD),
+        ))
+    };
+
+    let lines = vec![
+        section("Timer"),
+        row("Space", "Start, pause, or advance finished phase"),
+        row("+ / -", "Adjust active phase by ±1 minute"),
+        row("r / s", "Reset phase / skip to next phase"),
+        row("a / b", "Toggle auto-start breaks / terminal bell"),
+        Line::raw(""),
+        section("Task Queue"),
+        row("n", "Add a new task (Ctrl+W word, Ctrl+U clear)"),
+        row("j / k  (↑ / ↓)", "Move selection"),
+        row("Enter", "Set or clear active focus task"),
+        row("x / d / c", "Toggle done / delete / clear completed"),
+        Line::raw(""),
+        section("Views & App"),
+        row("Tab / 1 / 2", "Switch between Timer and Stats tabs"),
+        row("t", "Cycle color theme"),
+        row("? / Esc", "Toggle or close this help window"),
+        row("q / Ctrl+C", "Quit fokust"),
+    ];
+
+    let modal = Paragraph::new(lines).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(accent))
+            .padding(Padding::horizontal(1))
+            .title(" Keybindings (? or Esc to close) "),
+    );
+
+    frame.render_widget(Clear, popup);
+    frame.render_widget(modal, popup);
 }
 
 fn truncate_with_ellipsis(text: &str, max_chars: usize) -> String {

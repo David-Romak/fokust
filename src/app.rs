@@ -36,6 +36,7 @@ pub struct App {
     pub daily_goal_sessions: u32,
     pub auto_start_breaks: bool,
     pub theme: ThemeName,
+    pub show_help: bool,
     pub input_mode: InputMode,
     pub task_draft: String,
     pub bell_enabled: bool,
@@ -69,6 +70,7 @@ impl App {
             daily_goal_sessions: config.daily_goal_sessions,
             auto_start_breaks: config.auto_start_breaks,
             theme: config.theme,
+            show_help: false,
             input_mode: InputMode::Normal,
             task_draft: String::new(),
             bell_enabled: config.bell_enabled,
@@ -133,6 +135,16 @@ impl App {
             return;
         }
 
+        if self.show_help {
+            if matches!(
+                key.code,
+                KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q')
+            ) {
+                self.show_help = false;
+            }
+            return;
+        }
+
         match self.input_mode {
             InputMode::AddingTask => self.handle_task_input(key),
             InputMode::Normal => self.handle_normal_key(key, now),
@@ -174,6 +186,7 @@ impl App {
 
     fn handle_normal_key(&mut self, key: KeyEvent, now: Instant) {
         match (key.code, key.modifiers) {
+            (KeyCode::Char('?'), _) => self.show_help = true,
             (KeyCode::Char('q'), _) => self.should_quit = true,
             (KeyCode::Esc, _) => {
                 if self.active_tab == TabView::Stats {
@@ -375,5 +388,24 @@ mod tests {
         assert_eq!(app.active_tab, TabView::Stats);
         app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE), t0);
         assert_eq!(app.active_tab, TabView::Timer);
+    }
+
+    #[test]
+    fn help_modal_intercepts_keys_until_dismissed() {
+        let mut app = test_app(AppConfig::default());
+        let t0 = Instant::now();
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE), t0);
+        assert!(app.show_help);
+
+        // Keys behind the modal must not start the timer or open task input.
+        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE), t0);
+        app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE), t0);
+        assert_eq!(app.timer.status(), TimerStatus::Idle);
+        assert_eq!(app.input_mode, InputMode::Normal);
+
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), t0);
+        assert!(!app.show_help);
+        assert!(!app.should_quit);
     }
 }
