@@ -16,8 +16,20 @@ use crate::theme::Palette;
 use crate::timer::TimerStatus;
 
 const NARROW_STACK_WIDTH: u16 = 88;
+const MIN_TERMINAL_WIDTH: u16 = 40;
+const MIN_TERMINAL_HEIGHT: u16 = 14;
+
+pub fn is_terminal_too_small(area: Rect) -> bool {
+    area.width < MIN_TERMINAL_WIDTH || area.height < MIN_TERMINAL_HEIGHT
+}
 
 pub fn draw(frame: &mut Frame, app: &App, now: Instant) {
+    let palette = app.theme.palette();
+    if is_terminal_too_small(frame.area()) {
+        draw_too_small(frame, app, palette, now);
+        return;
+    }
+
     let stacked = app.active_tab == TabView::Timer && frame.area().width < NARROW_STACK_WIDTH;
     let max_height = if app.active_tab == TabView::Stats {
         24
@@ -37,7 +49,6 @@ pub fn draw(frame: &mut Frame, app: &App, now: Instant) {
         ])
         .split(area);
 
-    let palette = app.theme.palette();
     draw_header(frame, app, palette, outer[0]);
 
     match app.active_tab {
@@ -613,6 +624,40 @@ fn centered_rect(max_width: u16, max_height: u16, area: Rect) -> Rect {
     Rect::new(x, y, width, height)
 }
 
+fn draw_too_small(frame: &mut Frame, app: &App, p: Palette, now: Instant) {
+    let area = frame.area();
+    let accent = p.phase_color(app.timer.phase());
+    let time = clock::format_countdown(app.timer.remaining(now));
+
+    let msg = Paragraph::new(vec![
+        Line::from(Span::styled(
+            format!("fokust · {} · {time}", app.timer.phase().label()),
+            Style::default().fg(accent).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(Span::styled(
+            format!(
+                "Terminal too small ({}x{}), need at least {MIN_TERMINAL_WIDTH}x{MIN_TERMINAL_HEIGHT}",
+                area.width, area.height
+            ),
+            Style::default().fg(p.muted),
+        )),
+        Line::from(Span::styled(
+            "Resize window or press q to quit",
+            Style::default().fg(p.muted),
+        )),
+    ])
+    .alignment(Alignment::Center);
+
+    let y_offset = area.height.saturating_sub(3) / 2;
+    let centered = Rect::new(
+        area.x,
+        area.y + y_offset,
+        area.width,
+        area.height.saturating_sub(y_offset),
+    );
+    frame.render_widget(msg, centered);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -633,5 +678,13 @@ mod tests {
         assert_eq!(truncate_with_ellipsis("short", 10), "short");
         assert_eq!(truncate_with_ellipsis("refactor timer", 9), "refactor…");
         assert_eq!(visible_tail("abcdefghij", 4), "ghij");
+    }
+
+    #[test]
+    fn detects_terminals_below_minimum_dimensions() {
+        assert!(is_terminal_too_small(Rect::new(0, 0, 39, 14)));
+        assert!(is_terminal_too_small(Rect::new(0, 0, 40, 13)));
+        assert!(!is_terminal_too_small(Rect::new(0, 0, 40, 14)));
+        assert!(!is_terminal_too_small(Rect::new(0, 0, 80, 24)));
     }
 }

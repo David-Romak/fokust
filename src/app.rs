@@ -408,4 +408,85 @@ mod tests {
         assert!(!app.show_help);
         assert!(!app.should_quit);
     }
+
+    #[test]
+    fn full_cycle_reaches_long_break_and_logs_all_sessions() {
+        let cfg = AppConfig {
+            work_mins: 1,
+            short_break_mins: 1,
+            long_break_mins: 2,
+            rounds_before_long_break: 2,
+            ..AppConfig::default()
+        };
+        let mut app = test_app(cfg);
+        app.tasks.add("build release");
+        let mut t = Instant::now();
+
+        // Round 1 work -> short break
+        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE), t);
+        t += Duration::from_secs(60);
+        let r1 = app.tick(t).unwrap();
+        assert_eq!(r1.finished, Phase::Work);
+        assert_eq!(r1.next, Phase::ShortBreak);
+
+        // Advance and complete short break
+        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE), t);
+        assert_eq!(app.timer.phase(), Phase::ShortBreak);
+        t += Duration::from_secs(60);
+        assert_eq!(app.tick(t).unwrap().finished, Phase::ShortBreak);
+
+        // Round 2 work -> long break
+        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE), t);
+        assert_eq!(app.timer.phase(), Phase::Work);
+        t += Duration::from_secs(60);
+        let r2 = app.tick(t).unwrap();
+        assert_eq!(r2.finished, Phase::Work);
+        assert_eq!(r2.next, Phase::LongBreak);
+
+        let today = chrono::Local::now().date_naive();
+        assert_eq!(app.tasks.active_task().unwrap().pomodoros, 2);
+        assert_eq!(app.stats.total_sessions(), 2);
+        assert_eq!(app.stats.today_minutes(today), 2);
+        assert_eq!(app.stats.current_streak(today), 1);
+    }
+
+    #[test]
+    fn skipping_work_does_not_log_session_or_increment_task() {
+        let mut app = test_app(AppConfig::default());
+        app.tasks.add("triage issues");
+        let t0 = Instant::now();
+
+        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE), t0);
+        app.handle_key(
+            KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
+            t0 + Duration::from_secs(30),
+        );
+
+        assert_eq!(app.timer.phase(), Phase::ShortBreak);
+        assert_eq!(app.stats.total_sessions(), 0);
+        assert_eq!(app.tasks.active_task().unwrap().pomodoros, 0);
+    }
+
+    #[test]
+    fn completing_task_mid_session_logs_unassigned_focus_round() {
+        let cfg = AppConfig {
+            work_mins: 1,
+            ..AppConfig::default()
+        };
+        let mut app = test_app(cfg);
+        app.tasks.add("quick fix");
+        let t0 = Instant::now();
+
+        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE), t0);
+        app.handle_key(
+            KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+            t0 + Duration::from_secs(10),
+        );
+        assert!(app.tasks.active_task().is_none());
+
+        assert!(app.tick(t0 + Duration::from_secs(60)).is_some());
+        assert_eq!(app.stats.total_sessions(), 1);
+        assert_eq!(app.stats.recent(1)[0].task_title, None);
+        assert_eq!(app.tasks.items()[0].pomodoros, 0);
+    }
 }
